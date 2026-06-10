@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Domain Threat Detector — AI-Powered URL Scanner</title>
+    <meta name="description" content="Check if a URL is safe using our XGBoost ML model with 97.79% accuracy. Detects phishing, malware, and defacement threats.">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --bg-primary: #0a0a0f;
+            --bg-card: rgba(255, 255, 255, 0.03);
+            --bg-card-hover: rgba(255, 255, 255, 0.06);
+            --border: rgba(255, 255, 255, 0.08);
+            --text-primary: #f0f0f5;
+            --text-secondary: #8b8b9e;
+            --accent: #6366f1;
+            --accent-glow: rgba(99, 102, 241, 0.3);
+            --safe: #22c55e;
+            --safe-glow: rgba(34, 197, 94, 0.25);
+            --danger: #ef4444;
+            --danger-glow: rgba(239, 68, 68, 0.25);
+            --warning: #f59e0b;
+            --warning-glow: rgba(245, 158, 11, 0.25);
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ── Animated background ─────────────────────── */
+        .bg-grid {
+            position: fixed; inset: 0; z-index: 0;
+            background-image:
+                linear-gradient(rgba(99, 102, 241, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(99, 102, 241, 0.03) 1px, transparent 1px);
+            background-size: 60px 60px;
+            animation: gridMove 20s linear infinite;
+        }
+        @keyframes gridMove {
+            0% { transform: translate(0, 0); }
+            100% { transform: translate(60px, 60px); }
+        }
+
+        .bg-glow {
+            position: fixed; z-index: 0;
+            width: 600px; height: 600px;
+            border-radius: 50%;
+            filter: blur(120px);
+            opacity: 0.15;
+            animation: float 8s ease-in-out infinite;
+        }
+        .bg-glow-1 { top: -200px; left: -100px; background: #6366f1; }
+        .bg-glow-2 { bottom: -200px; right: -100px; background: #8b5cf6; animation-delay: -4s; }
+        .bg-glow-3 { top: 40%; left: 50%; background: #06b6d4; animation-delay: -2s; width: 400px; height: 400px; }
+
+        @keyframes float {
+            0%, 100% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(30px, -20px) scale(1.05); }
+        }
+
+        /* ── Layout ──────────────────────────────────── */
+        .container {
+            position: relative; z-index: 1;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 40px 24px;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* ── Header / Hero ───────────────────────────── */
+        .hero { text-align: center; margin-bottom: 48px; }
+
+        .badge {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: rgba(99, 102, 241, 0.1);
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 100px;
+            padding: 6px 16px;
+            font-size: 12px; font-weight: 600;
+            color: #818cf8;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 20px;
+        }
+        .badge .dot {
+            width: 6px; height: 6px;
+            background: #22c55e;
+            border-radius: 50%;
+            animation: pulse-dot 2s ease-in-out infinite;
+        }
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(1.3); }
+        }
+
+        h1 {
+            font-size: clamp(32px, 5vw, 48px);
+            font-weight: 800;
+            letter-spacing: -1px;
+            line-height: 1.1;
+            margin-bottom: 16px;
+        }
+        h1 .gradient {
+            background: linear-gradient(135deg, #6366f1, #8b5cf6, #06b6d4);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .subtitle {
+            font-size: 16px;
+            color: var(--text-secondary);
+            line-height: 1.6;
+            max-width: 520px;
+            margin: 0 auto;
+        }
+
+        /* ── Search Card ─────────────────────────────── */
+        .search-card {
+            width: 100%;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 32px;
+            backdrop-filter: blur(20px);
+            transition: border-color 0.3s;
+        }
+        .search-card:focus-within {
+            border-color: rgba(99, 102, 241, 0.3);
+            box-shadow: 0 0 40px rgba(99, 102, 241, 0.08);
+        }
+
+        .input-wrapper {
+            position: relative;
+            display: flex;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        .url-input {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 16px 20px 16px 48px;
+            color: var(--text-primary);
+            font-family: 'Inter', sans-serif;
+            font-size: 15px;
+            outline: none;
+            transition: all 0.3s;
+        }
+        .url-input::placeholder { color: var(--text-secondary); }
+        .url-input:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-glow);
+        }
+
+        .input-icon {
+            position: absolute;
+            left: 16px; top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-secondary);
+            pointer-events: none;
+        }
+
+        .scan-btn {
+            background: linear-gradient(135deg, #6366f1, #7c3aed);
+            color: white;
+            border: none;
+            border-radius: 12px;
+            padding: 16px 32px;
+            font-family: 'Inter', sans-serif;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex; align-items: center; gap: 8px;
+            white-space: nowrap;
+        }
+        .scan-btn:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.3);
+        }
+        .scan-btn:active { transform: translateY(0); }
+        .scan-btn:disabled {
+            opacity: 0.6; cursor: not-allowed; transform: none;
+        }
+        .scan-btn .spinner {
+            width: 18px; height: 18px;
+            border: 2px solid rgba(255,255,255,0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.6s linear infinite;
+            display: none;
+        }
+        .scan-btn.loading .spinner { display: block; }
+        .scan-btn.loading .btn-text { display: none; }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .hint {
+            font-size: 12px;
+            color: var(--text-secondary);
+            display: flex; align-items: center; gap: 6px;
+        }
+        .hint kbd {
+            background: rgba(255,255,255,0.06);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 1px 6px;
+            font-family: 'Inter', sans-serif;
+            font-size: 11px;
+        }
+
+        /* ── Results ─────────────────────────────────── */
+        .result-section {
+            width: 100%;
+            margin-top: 24px;
+            display: none;
+        }
+        .result-section.visible { display: block; animation: slideUp 0.4s ease; }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        .result-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 32px;
+            backdrop-filter: blur(20px);
+            position: relative;
+            overflow: hidden;
+        }
+        .result-card::before {
+            content: '';
+            position: absolute; top: 0; left: 0; right: 0;
+            height: 3px;
+            border-radius: 20px 20px 0 0;
+        }
+        .result-card.safe::before { background: linear-gradient(90deg, #22c55e, #06b6d4); }
+        .result-card.danger::before { background: linear-gradient(90deg, #ef4444, #dc2626); }
+        .result-card.warning::before { background: linear-gradient(90deg, #f59e0b, #f97316); }
+
+        .result-header {
+            display: flex; align-items: center; gap: 16px;
+            margin-bottom: 20px;
+        }
+        .result-icon {
+            width: 56px; height: 56px;
+            border-radius: 16px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 28px;
+        }
+        .result-card.safe .result-icon   { background: var(--safe-glow); }
+        .result-card.danger .result-icon  { background: var(--danger-glow); }
+        .result-card.warning .result-icon { background: var(--warning-glow); }
+
+        .result-title { font-size: 22px; font-weight: 700; }
+        .result-card.safe .result-title   { color: var(--safe); }
+        .result-card.danger .result-title  { color: var(--danger); }
+        .result-card.warning .result-title { color: var(--warning); }
+
+        .result-desc {
+            color: var(--text-secondary);
+            font-size: 14px;
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+
+        .result-url {
+            display: flex; align-items: center; gap: 10px;
+            background: rgba(255,255,255,0.03);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 16px;
+            font-size: 13px;
+            word-break: break-all;
+        }
+        .result-url .label {
+            color: var(--text-secondary);
+            font-weight: 600;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            white-space: nowrap;
+        }
+        .result-url .url-text { color: var(--text-primary); }
+
+        /* ── Stats ───────────────────────────────────── */
+        .stats {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            margin-top: 32px;
+        }
+        .stat-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 20px;
+            text-align: center;
+            backdrop-filter: blur(20px);
+            transition: all 0.3s;
+        }
+        .stat-card:hover {
+            border-color: rgba(99, 102, 241, 0.2);
+            background: var(--bg-card-hover);
+            transform: translateY(-2px);
+        }
+        .stat-value {
+            font-size: 24px; font-weight: 800;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-top: 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 500;
+        }
+
+        /* ── History ─────────────────────────────────── */
+        .history-section {
+            width: 100%;
+            margin-top: 32px;
+            display: none;
+        }
+        .history-section.visible { display: block; }
+
+        .history-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 12px;
+        }
+        .history-list { display: flex; flex-direction: column; gap: 8px; }
+
+        .history-item {
+            display: flex; align-items: center; justify-content: space-between;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 12px 16px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .history-item:hover {
+            background: var(--bg-card-hover);
+            border-color: rgba(99,102,241,0.2);
+        }
+        .history-item .url {
+            font-size: 13px;
+            color: var(--text-primary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 400px;
+        }
+        .history-item .tag {
+            font-size: 11px; font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 100px;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+        .tag-benign     { background: var(--safe-glow); color: var(--safe); }
+        .tag-phishing   { background: var(--danger-glow); color: var(--danger); }
+        .tag-malware    { background: var(--danger-glow); color: #dc2626; }
+        .tag-defacement { background: var(--warning-glow); color: var(--warning); }
+
+        /* ── Error ───────────────────────────────────── */
+        .error-msg {
+            width: 100%;
+            background: var(--danger-glow);
+            border: 1px solid rgba(239,68,68,0.3);
+            border-radius: 12px;
+            padding: 14px 20px;
+            color: #fca5a5;
+            font-size: 14px;
+            margin-top: 16px;
+            display: none;
+            animation: slideUp 0.3s ease;
+        }
+        .error-msg.visible { display: flex; align-items: center; gap: 10px; }
+
+        /* ── Footer ──────────────────────────────────── */
+        .footer {
+            margin-top: 48px;
+            text-align: center;
+            color: var(--text-secondary);
+            font-size: 12px;
+        }
+        .footer a { color: #818cf8; text-decoration: none; }
+
+        /* ── Responsive ──────────────────────────────── */
+        @media (max-width: 600px) {
+            .input-wrapper { flex-direction: column; }
+            .scan-btn { justify-content: center; }
+            .stats { grid-template-columns: 1fr; }
+            .history-item .url { max-width: 200px; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Background Effects -->
+    <div class="bg-grid"></div>
+    <div class="bg-glow bg-glow-1"></div>
+    <div class="bg-glow bg-glow-2"></div>
+    <div class="bg-glow bg-glow-3"></div>
+
+    <div class="container">
+        <!-- Hero -->
+        <div class="hero">
+            <div class="badge"><span class="dot"></span> AI-Powered Detection</div>
+            <h1>Domain <span class="gradient">Threat Detector</span></h1>
+            <p class="subtitle">
+                Scan any URL instantly using our XGBoost ML model trained on 651K+ domains
+                with <strong style="color: var(--text-primary)">97.79% accuracy</strong>.
+            </p>
+        </div>
+
+        <!-- Search Card -->
+        <div class="search-card" id="searchCard">
+            <div class="input-wrapper">
+                <svg class="input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="2" y1="12" x2="22" y2="12"></line>
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                </svg>
+                <input type="text" class="url-input" id="urlInput"
+                       placeholder="Enter a URL to scan (e.g., https://example.com)"
+                       autocomplete="off" spellcheck="false">
+                <button class="scan-btn" id="scanBtn" onclick="scanURL()">
+                    <span class="btn-text">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        </svg>
+                        Scan URL
+                    </span>
+                    <div class="spinner"></div>
+                </button>
+            </div>
+            <div class="hint">
+                Press <kbd>Enter</kbd> to scan · Powered by XGBoost ML model
+            </div>
+        </div>
+
+        <!-- Error -->
+        <div class="error-msg" id="errorMsg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line>
+            </svg>
+            <span id="errorText"></span>
+        </div>
+
+        <!-- Result -->
+        <div class="result-section" id="resultSection">
+            <div class="result-card" id="resultCard">
+                <div class="result-header">
+                    <div class="result-icon" id="resultIcon"></div>
+                    <div>
+                        <div class="result-title" id="resultTitle"></div>
+                    </div>
+                </div>
+                <div class="result-desc" id="resultDesc"></div>
+                <div class="result-url">
+                    <span class="label">Scanned URL</span>
+                    <span class="url-text" id="resultURL"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Stats -->
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-value">97.79%</div>
+                <div class="stat-label">Model Accuracy</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">651K+</div>
+                <div class="stat-label">URLs Trained</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">4</div>
+                <div class="stat-label">Threat Types</div>
+            </div>
+        </div>
+
+        <!-- History -->
+        <div class="history-section" id="historySection">
+            <div class="history-title">Recent Scans</div>
+            <div class="history-list" id="historyList"></div>
+        </div>
+
+        <div class="footer">
+            Built with XGBoost · Trained on 651,191 domains · 4-class classification<br>
+            <span style="margin-top:4px;display:inline-block;">benign · phishing · malware · defacement</span>
+        </div>
+    </div>
+
+    <script>
+        const urlInput = document.getElementById('urlInput');
+        const scanBtn = document.getElementById('scanBtn');
+        const resultSection = document.getElementById('resultSection');
+        const resultCard = document.getElementById('resultCard');
+        const errorMsg = document.getElementById('errorMsg');
+        const historySection = document.getElementById('historySection');
+        const historyList = document.getElementById('historyList');
+
+        let scanHistory = [];
+
+        urlInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') scanURL();
+        });
+
+        async function scanURL() {
+            const url = urlInput.value.trim();
+            if (!url) {
+                showError('Please enter a URL to scan.');
+                return;
+            }
+
+            // Reset
+            hideError();
+            resultSection.classList.remove('visible');
+            scanBtn.classList.add('loading');
+            scanBtn.disabled = true;
+
+            try {
+                const res = await fetch('/api/predict', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url })
+                });
+
+                const data = await res.json();
+
+                if (data.error) {
+                    showError(data.error);
+                    return;
+                }
+
+                showResult(data);
+                addToHistory(data);
+
+            } catch (err) {
+                showError('Could not connect to the server. Make sure the Flask app is running.');
+            } finally {
+                scanBtn.classList.remove('loading');
+                scanBtn.disabled = false;
+            }
+        }
+
+        function showResult(data) {
+            const cardClass = data.is_safe ? 'safe' :
+                              (data.prediction === 'phishing' || data.prediction === 'malware') ? 'danger' : 'warning';
+
+            resultCard.className = 'result-card ' + cardClass;
+            document.getElementById('resultIcon').textContent = data.emoji;
+            document.getElementById('resultTitle').textContent = data.label + ' URL Detected';
+            document.getElementById('resultDesc').textContent = data.description;
+            document.getElementById('resultURL').textContent = data.url;
+
+            resultSection.classList.add('visible');
+            resultSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function addToHistory(data) {
+            scanHistory.unshift(data);
+            if (scanHistory.length > 5) scanHistory.pop();
+            renderHistory();
+        }
+
+        function renderHistory() {
+            if (scanHistory.length === 0) return;
+            historySection.classList.add('visible');
+            historyList.innerHTML = scanHistory.map(item => `
+                <div class="history-item" onclick="document.getElementById('urlInput').value='${item.url}'; scanURL();">
+                    <span class="url">${item.url}</span>
+                    <span class="tag tag-${item.prediction}">${item.label}</span>
+                </div>
+            `).join('');
+        }
+
+        function showError(msg) {
+            document.getElementById('errorText').textContent = msg;
+            errorMsg.classList.add('visible');
+        }
+
+        function hideError() {
+            errorMsg.classList.remove('visible');
+        }
+    </script>
+</body>
+</html>
